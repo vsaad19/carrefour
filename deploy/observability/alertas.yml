@@ -1,0 +1,44 @@
+# Alertas derivados dos SLOs em docs/nfr/slo.md.
+# Cada um aponta para um requisito do enunciado, nao para um numero arbitrario.
+groups:
+  - name: fluxo-caixa-slo
+    rules:
+      - alert: LancamentosIndisponivel
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="ms-lancamentos",status=~"5.."}[5m]))
+          / sum(rate(http_server_requests_seconds_count{application="ms-lancamentos"}[5m])) > 0.001
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Taxa de erro do livro de lancamentos acima de 0,1% (SLO 99,9%)"
+
+      - alert: ConsolidadoPerdaAcimaDoTolerado
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="ms-consolidado",status=~"5.."}[5m]))
+          / sum(rate(http_server_requests_seconds_count{application="ms-consolidado"}[5m])) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Perda de requisicoes do consolidado acima dos 5% tolerados pelo requisito"
+
+      - alert: OutboxAcumulando
+        expr: outbox_eventos_pendentes > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Outbox acumulando: eventos nao estao chegando ao Kafka"
+
+      - alert: LagDoConsolidadoAlto
+        expr: histogram_quantile(0.95, sum(rate(consolidado_lag_evento_seconds_bucket[5m])) by (le)) > 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Defasagem p95 do consolidado acima de 5s (SLO de consistencia eventual)"
+
+      - alert: LatenciaDeLeituraAlta
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application="ms-consolidado",uri=~"/api/v1/consolidado.*"}[5m])) by (le)) > 0.2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "p95 de leitura do consolidado acima de 200ms"

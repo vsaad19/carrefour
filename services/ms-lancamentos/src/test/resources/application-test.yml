@@ -1,0 +1,20 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+app:
+  security:
+    jwt:
+      segredo: segredo-de-teste-com-pelo-menos-32-bytes-ok
+  outbox:
+    intervalo-ms: 200
+    tamanho-lote: 100
+  kafka:
+    topico-lancamentos: fluxo-caixa.lancamentos.v1
+    particoes: 3
+    replicas: 1
+logging:
+  level:
+    org.testcontainers: WARN
+    org.apache.kafka: WARN

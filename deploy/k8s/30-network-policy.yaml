@@ -1,0 +1,52 @@
+# Rede fechada por padrao: cada servico so alcanca o que precisa.
+# Em particular, o ms-consolidado NAO pode abrir conexao com o banco do ms-lancamentos.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nega-tudo-por-padrao
+  namespace: fluxo-caixa
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ms-lancamentos
+  namespace: fluxo-caixa
+spec:
+  podSelector:
+    matchLabels: {app: ms-lancamentos}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {name: ingress}}
+        - podSelector: {matchLabels: {app: ms-consolidado}}   # somente o backfill
+      ports: [{port: 8081}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {name: messaging}}}]
+      ports: [{port: 9092}]
+    - to: [{ipBlock: {cidr: 10.0.0.0/8}}]                     # RDS e Keycloak internos
+      ports: [{port: 5432}, {port: 443}]
+    - ports: [{port: 53, protocol: UDP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ms-consolidado
+  namespace: fluxo-caixa
+spec:
+  podSelector:
+    matchLabels: {app: ms-consolidado}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {name: ingress}}}]
+      ports: [{port: 8082}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {name: messaging}}}]
+      ports: [{port: 9092}]
+    - to: [{podSelector: {matchLabels: {app: ms-lancamentos}}}]
+      ports: [{port: 8081}]
+    - to: [{ipBlock: {cidr: 10.0.0.0/8}}]
+      ports: [{port: 5432}, {port: 6379}, {port: 443}]
+    - ports: [{port: 53, protocol: UDP}]

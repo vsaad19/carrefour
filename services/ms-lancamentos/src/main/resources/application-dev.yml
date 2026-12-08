@@ -1,0 +1,10 @@
+# Profile local: emite e valida JWT HS256 com segredo fixo, sem depender de Keycloak.
+# Nunca use este profile fora da maquina do desenvolvedor.
+app:
+  security:
+    jwt:
+      segredo: ${JWT_SEGREDO:segredo-local-de-desenvolvimento-com-32-bytes-no-minimo}
+
+logging:
+  level:
+    br.com.fluxocaixa: DEBUG

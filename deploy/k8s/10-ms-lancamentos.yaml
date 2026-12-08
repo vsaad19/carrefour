@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ms-lancamentos
+  namespace: fluxo-caixa
+  labels: {app: ms-lancamentos}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # disponibilidade 99,9%: sem janela de indisponibilidade no deploy
+  selector:
+    matchLabels: {app: ms-lancamentos}
+  template:
+    metadata:
+      labels: {app: ms-lancamentos}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8081"
+    spec:
+      # Espalha as replicas por AZ: a perda de uma zona nao derruba o servico.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: ms-lancamentos}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: <registry>/ms-lancamentos:<tag>
+          ports: [{containerPort: 8081, name: http}]
+          envFrom:
+            - configMapRef: {name: fluxo-caixa-comum}
+            - secretRef: {name: fluxo-caixa-credenciais}
+          env:
+            - {name: SERVER_PORT, value: "8081"}
+            - {name: DB_URL, value: "jdbc:postgresql://rds-lancamentos.interno:5432/lancamentos"}
+          resources:
+            requests: {cpu: "250m", memory: "512Mi"}
+            limits: {memory: "1Gi"}          # sem limite de CPU: throttling causaria latencia artificial
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          startupProbe:                        # cobre a partida + migrations do Flyway
+            httpGet: {path: /actuator/health/readiness, port: 8081}
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: 8081}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: 8081}
+            periodSeconds: 15
+          lifecycle:
+            preStop:
+              exec: {command: ["sh", "-c", "sleep 10"]}   # drena conexoes antes do shutdown
+      volumes:
+        - {name: tmp, emptyDir: {}}
+      terminationGracePeriodSeconds: 45
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ms-lancamentos
+  namespace: fluxo-caixa
+spec:
+  selector: {app: ms-lancamentos}
+  ports: [{port: 80, targetPort: 8081, name: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ms-lancamentos
+  namespace: fluxo-caixa
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app: ms-lancamentos}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ms-lancamentos
+  namespace: fluxo-caixa
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ms-lancamentos}
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 65}}

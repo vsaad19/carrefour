@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: ms-lancamentos
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/lancamentos}
+    username: ${DB_USER:fluxo}
+    password: ${DB_PASSWORD:fluxo}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: 5
+      connection-timeout: 3000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 10
+      properties:
+        # Produtor idempotente: um retry interno do cliente nao duplica o registro no topico.
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        linger.ms: 5
+        request.timeout.ms: 15000
+        # Precisa ser >= linger.ms + request.timeout.ms, senao o produtor nem e construido.
+        delivery.timeout.ms: 30000
+        compression.type: snappy
+
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ms-lancamentos
+  tracing:
+    sampling:
+      probability: ${TRACE_SAMPLING:1.0}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  kafka:
+    topico-lancamentos: ${TOPICO_LANCAMENTOS:fluxo-caixa.lancamentos.v1}
+    particoes: ${KAFKA_PARTICOES:6}
+    replicas: ${KAFKA_REPLICAS:1}
+  outbox:
+    intervalo-ms: ${OUTBOX_INTERVALO_MS:500}
+    tamanho-lote: ${OUTBOX_LOTE:200}
+    timeout-envio-segundos: ${OUTBOX_TIMEOUT_S:5}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"

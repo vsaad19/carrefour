@@ -1,0 +1,8 @@
+app:
+  security:
+    jwt:
+      segredo: ${JWT_SEGREDO:segredo-local-de-desenvolvimento-com-32-bytes-no-minimo}
+
+logging:
+  level:
+    br.com.fluxocaixa: DEBUG

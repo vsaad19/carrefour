@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fluxo-caixa
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluxo-caixa-comum
+  namespace: fluxo-caixa
+data:
+  KAFKA_BOOTSTRAP: "kafka-bootstrap.messaging.svc:9092"
+  TOPICO_LANCAMENTOS: "fluxo-caixa.lancamentos.v1"
+  KAFKA_PARTICOES: "6"
+  KAFKA_REPLICAS: "3"
+  TRACE_SAMPLING: "0.1"
+  SPRING_PROFILES_ACTIVE: "prod"
+  OIDC_ISSUER_URI: "https://keycloak.interno/realms/fluxo-caixa"
+---
+# Segredos sao referencias, nunca valores: o conteudo vem do AWS Secrets Manager
+# via External Secrets Operator. Nenhuma credencial vive no repositorio.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: fluxo-caixa-credenciais
+  namespace: fluxo-caixa
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secrets-manager
+    kind: ClusterSecretStore
+  target:
+    name: fluxo-caixa-credenciais
+  data:
+    - secretKey: DB_USER
+      remoteRef: {key: prod/fluxo-caixa/db, property: usuario}
+    - secretKey: DB_PASSWORD
+      remoteRef: {key: prod/fluxo-caixa/db, property: senha}

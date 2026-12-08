@@ -1,0 +1,146 @@
+# Ambiente local completo: um comando sobe infraestrutura e os dois servicos.
+#
+# As portas publicadas no host sao sobrescreviveis — util quando ja existe um Postgres
+# ou um Redis rodando na maquina:
+#   PORTA_PG_LANCAMENTOS=55432 docker compose -f deploy/docker-compose.yml up --build
+#
+#   docker compose -f deploy/docker-compose.yml up --build
+name: fluxo-caixa
+
+services:
+
+  postgres-lancamentos:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lancamentos
+      POSTGRES_USER: fluxo
+      POSTGRES_PASSWORD: fluxo
+    ports: ["${PORTA_PG_LANCAMENTOS:-5432}:5432"]
+    volumes: ["pg-lancamentos:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fluxo -d lancamentos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Banco separado por servico: nenhum dos dois alcanca a tabela do outro,
+  # o que torna o acoplamento por evento a unica integracao possivel.
+  postgres-consolidado:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: consolidado
+      POSTGRES_USER: fluxo
+      POSTGRES_PASSWORD: fluxo
+    ports: ["${PORTA_PG_CONSOLIDADO:-5433}:5432"]
+    volumes: ["pg-consolidado:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fluxo -d consolidado"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka-native:4.2.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports: ["${PORTA_KAFKA:-29092}:29092"]
+    healthcheck:
+      # A imagem nativa nao traz as CLIs do Kafka; a checagem e no socket do broker.
+      test: ["CMD-SHELL", "nc -z localhost 9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports: ["${PORTA_REDIS:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ms-lancamentos:
+    build:
+      context: ..
+      dockerfile: services/ms-lancamentos/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres-lancamentos:5432/lancamentos
+      DB_USER: fluxo
+      DB_PASSWORD: fluxo
+      KAFKA_BOOTSTRAP: kafka:9092
+      JWT_SEGREDO: segredo-local-de-desenvolvimento-com-32-bytes-no-minimo
+    ports: ["${PORTA_LANCAMENTOS:-8081}:8081"]
+    depends_on:
+      postgres-lancamentos: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  ms-consolidado:
+    build:
+      context: ..
+      dockerfile: services/ms-consolidado/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SERVER_PORT: 8082
+      DB_URL: jdbc:postgresql://postgres-consolidado:5432/consolidado
+      DB_USER: fluxo
+      DB_PASSWORD: fluxo
+      KAFKA_BOOTSTRAP: kafka:9092
+      REDIS_HOST: redis
+      LANCAMENTOS_URL: http://ms-lancamentos:8081
+      JWT_SEGREDO: segredo-local-de-desenvolvimento-com-32-bytes-no-minimo
+    ports: ["${PORTA_CONSOLIDADO:-8082}:8082"]
+    depends_on:
+      postgres-consolidado: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alertas.yml:/etc/prometheus/alertas.yml:ro
+    ports: ["${PORTA_PROMETHEUS:-9090}:9090"]
+    depends_on: [ms-lancamentos, ms-consolidado]
+
+  grafana:
+    image: grafana/grafana:11.5.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+    ports: ["${PORTA_GRAFANA:-3000}:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  pg-lancamentos:
+  pg-consolidado:

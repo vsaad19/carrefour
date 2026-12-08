@@ -1,0 +1,21 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+app:
+  security:
+    jwt:
+      segredo: segredo-de-teste-com-pelo-menos-32-bytes-ok
+  kafka:
+    topico-lancamentos: fluxo-caixa.lancamentos.v1
+    grupo-consumidor: consolidado-teste
+    concorrencia: 1
+    replicas: 1
+  cache:
+    ttl-segundos: 30
+  lancamentos:
+    url: http://localhost:0
+logging:
+  level:
+    org.testcontainers: WARN
+    org.apache.kafka: WARN

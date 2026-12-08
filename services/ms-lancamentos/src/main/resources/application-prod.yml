@@ -1,0 +1,12 @@
+# Em producao o token e emitido pelo Keycloak e validado via JWKS (chaves rotacionadas).
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER_URI}
+
+management:
+  endpoint:
+    health:
+      show-details: never

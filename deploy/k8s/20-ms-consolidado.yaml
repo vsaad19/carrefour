@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ms-consolidado
+  namespace: fluxo-caixa
+  labels: {app: ms-consolidado}
+spec:
+  # 50 req/s de pico com p95 de 200ms => ~10 requisicoes simultaneas.
+  # 2 replicas ja atendem; 3 e a margem para perda de uma AZ. Ver docs/nfr/slo.md.
+  replicas: 3
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: ms-consolidado}
+  template:
+    metadata:
+      labels: {app: ms-consolidado}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8082"
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: ms-consolidado}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: <registry>/ms-consolidado:<tag>
+          ports: [{containerPort: 8082, name: http}]
+          envFrom:
+            - configMapRef: {name: fluxo-caixa-comum}
+            - secretRef: {name: fluxo-caixa-credenciais}
+          env:
+            - {name: SERVER_PORT, value: "8082"}
+            - {name: DB_URL, value: "jdbc:postgresql://rds-consolidado.interno:5432/consolidado"}
+            - {name: REDIS_HOST, value: "elasticache-consolidado.interno"}
+            - {name: LANCAMENTOS_URL, value: "http://ms-lancamentos.fluxo-caixa.svc"}
+            - {name: KAFKA_CONCORRENCIA, value: "2"}   # 3 replicas x 2 = 6 consumidores = 6 particoes
+          resources:
+            requests: {cpu: "250m", memory: "512Mi"}
+            limits: {memory: "1Gi"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          startupProbe:
+            httpGet: {path: /actuator/health/readiness, port: 8082}
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            # O readiness NAO inclui Redis nem Kafka: sem eles o servico ainda
+            # entrega saldo pelo banco, e tira-lo do balanceador agravaria a perda.
+            httpGet: {path: /actuator/health/readiness, port: 8082}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: 8082}
+            periodSeconds: 15
+          lifecycle:
+            preStop:
+              exec: {command: ["sh", "-c", "sleep 10"]}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+      terminationGracePeriodSeconds: 45
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ms-consolidado
+  namespace: fluxo-caixa
+spec:
+  selector: {app: ms-consolidado}
+  ports: [{port: 80, targetPort: 8082, name: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ms-consolidado
+  namespace: fluxo-caixa
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app: ms-consolidado}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ms-consolidado
+  namespace: fluxo-caixa
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ms-consolidado}
+  minReplicas: 3
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 65}}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300   # evita flapping apos o pico diario

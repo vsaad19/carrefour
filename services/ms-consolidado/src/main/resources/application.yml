@@ -1,0 +1,98 @@
+spring:
+  application:
+    name: ms-consolidado
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/consolidado}
+    username: ${DB_USER:fluxo}
+    password: ${DB_PASSWORD:fluxo}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: 5
+      connection-timeout: 3000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: ${KAFKA_GRUPO:consolidado-diario}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      max-poll-records: 500
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+    listener:
+      ack-mode: record
+
+server:
+  port: ${SERVER_PORT:8082}
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  health:
+    # Redis e o Kafka sao dependencias degradaveis: a leitura do consolidado continua
+    # servindo pelo banco sem eles. Marca-los como obrigatorios no readiness faria o
+    # Kubernetes tirar do ar um servico que ainda atende.
+    redis:
+      enabled: false
+  metrics:
+    tags:
+      application: ms-consolidado
+  tracing:
+    sampling:
+      probability: ${TRACE_SAMPLING:1.0}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  kafka:
+    topico-lancamentos: ${TOPICO_LANCAMENTOS:fluxo-caixa.lancamentos.v1}
+    grupo-consumidor: ${KAFKA_GRUPO:consolidado-diario}
+    concorrencia: ${KAFKA_CONCORRENCIA:3}
+    replicas: ${KAFKA_REPLICAS:1}
+    retry:
+      intervalo-inicial-ms: 500
+      multiplicador: 2.0
+      intervalo-maximo-ms: 10000
+      tentativas: 4
+  cache:
+    ttl-segundos: ${CACHE_TTL_S:60}
+  lancamentos:
+    url: ${LANCAMENTOS_URL:http://localhost:8081}
+    timeout-conexao-ms: 2000
+    timeout-leitura-ms: 10000
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-},%X{correlationId:-}]"

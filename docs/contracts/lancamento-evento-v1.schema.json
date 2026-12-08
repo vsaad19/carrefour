@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fluxo-caixa/contracts/lancamento-evento-v1.schema.json",
+  "title": "EventoLancamento v1",
+  "description": "Evento publicado pelo ms-lancamentos no topico fluxo-caixa.lancamentos.v1. Contrato entre os dois bounded contexts — ver ADR-0007.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "occurredAt",
+    "merchantId",
+    "lancamentoId",
+    "tipo",
+    "valor",
+    "moeda",
+    "dataCompetencia"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identificador da OCORRENCIA. E a chave de deduplicacao do consumidor."
+    },
+    "eventType": {
+      "type": "string",
+      "enum": ["LancamentoRegistrado", "LancamentoEstornado"]
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Momento do registro no livro. Base do calculo de lag do consolidado."
+    },
+    "merchantId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Tambem e a chave de particao do topico: garante ordem por comerciante."
+    },
+    "lancamentoId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "tipo": {
+      "type": "string",
+      "enum": ["CREDITO", "DEBITO"],
+      "description": "No estorno vem ja invertido em relacao ao lancamento original."
+    },
+    "valor": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Sempre positivo, com ate 4 casas decimais. O sentido vem de 'tipo'."
+    },
+    "moeda": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "dataCompetencia": {
+      "type": "string",
+      "format": "date",
+      "description": "Dia do fluxo de caixa. No estorno, e a data do lancamento ORIGINAL."
+    },
+    "categoria": {
+      "type": ["string", "null"],
+      "maxLength": 60
+    },
+    "estornoDe": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "Preenchido apenas em LancamentoEstornado."
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+  # Por que fixar os protocolos de scrape:
+  # o Prometheus 3.1, ao negociar livremente, anuncia
+  #   Accept: ... text/plain;version=1.0.0;escaping=allow-utf-8;escaping=allow-utf-8;q=0.4 ...
+  # com o parametro 'escaping' REPETIDO. O parser de MediaType do Spring rejeita esse
+  # cabecalho, a requisicao morre antes de chegar ao endpoint e o alvo aparece como
+  # "down" com HTTP 401 — sintoma que nao tem nada a ver com autenticacao.
+  # Restringir a lista remove o formato problematico da negociacao.
+  scrape_protocols:
+    - OpenMetricsText1.0.0
+    - PrometheusText0.0.4
+
+rule_files:
+  - /etc/prometheus/alertas.yml
+
+scrape_configs:
+  - job_name: ms-lancamentos
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["ms-lancamentos:8081"]
+
+  - job_name: ms-consolidado
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["ms-consolidado:8082"]
